@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """AC3：示例报告 9 章全部填写，文中数字与指标表可相互核对。"""
 
+import re
 from pathlib import Path
 
 import report_check as rc
+import skip_source
 
 ROOT = Path(__file__).resolve().parents[1]
 METRICS = rc.metric_map(ROOT / "example-report.md")
@@ -104,6 +106,71 @@ def test_every_narrative_number_traces_to_a_table():
     used = set(rc.numbers(_narrative()))
     missing = sorted(used - allowed)
     assert not missing, "正文出现表外数字：%s" % missing
+
+
+SKIP_STEP_HEADER = ["排名", "步骤名称", "步骤样本数", "跳过次数", "步骤跳过率"]
+SKIP_REASON_HEADER = ["原因代码", "原因名称", "关联步骤", "跳过次数", "占比"]
+
+
+def _table_with_header(header):
+    for table_header, rows in _all_tables():
+        if table_header == header:
+            return rows
+    raise AssertionError("未找到表头为 %s 的表格" % header)
+
+
+def _section_body(no):
+    for title, body in rc.md_sections(ROOT / "example-report.md"):
+        if title.startswith("%d. " % no):
+            return "\n".join(body)
+    raise AssertionError("未找到第 %d 章" % no)
+
+
+def test_cross_table_step_consistency():
+    """表 3-2（按步骤）与表 4-1（按原因 × 步骤）同源，步骤级数字必须逐一相等。"""
+    step_rows = _table_with_header(SKIP_STEP_HEADER)
+    reason_rows = _table_with_header(SKIP_REASON_HEADER)
+
+    by_step = {}
+    for row in step_rows:
+        step, count = row[1], int(row[3])
+        assert step not in by_step, "表 3-2 中步骤重复出现：%s" % step
+        by_step[step] = count
+
+    by_reason = {}
+    seen_pairs = set()
+    total = None
+    for row in reason_rows:
+        if row[0] == "合计":
+            total = int(row[3])
+            continue
+        pair = (row[0], row[2])
+        assert pair not in seen_pairs, "表 4-1 中原因 × 步骤重复出现：%s" % (pair,)
+        seen_pairs.add(pair)
+        by_reason[row[2]] = by_reason.get(row[2], 0) + int(row[3])
+
+    assert by_step == by_reason, "表 3-2 与表 4-1 的步骤级跳过次数不一致"
+    assert sum(by_step.values()) == sum(by_reason.values()) == total
+    assert total == skip_source.total() == 14, "两表合计与步骤级跳过记录总数不一致"
+
+
+def test_chapter_5_and_7_cite_skip_numbers_from_tables():
+    """第 5 章 P-01/P-02、第 7 章 IP-03 引用的跳过次数与跳过率，必须能由表 3-2 复现。"""
+    step_rows = _table_with_header(SKIP_STEP_HEADER)
+    counts = {row[1]: int(row[3]) for row in step_rows}
+    rates = {row[1]: float(row[4].rstrip("%")) for row in step_rows}
+
+    ch5 = _section_body(5)
+    p01 = re.search(r"跳过 (\d+) 次", ch5)
+    assert p01 and int(p01.group(1)) == counts["会员资质预审"], "P-01 的跳过次数与表 3-2 不一致"
+    p02 = re.search(r"到访签到跳过 (\d+) 次", ch5)
+    assert p02 and int(p02.group(1)) == counts["到访签到"], "P-02 的跳过次数与表 3-2 不一致"
+
+    ch7 = _section_body(7)
+    ip03 = re.search(r"到访签到跳过率由 (\d+\.\d)%（(\d+)÷128）", ch7)
+    assert ip03, "IP-YZ1-202612-03 的预期效果未引用可核对的跳过次数与分母"
+    assert float(ip03.group(1)) == rates["到访签到"], "IP-03 的跳过率与表 3-2 不一致"
+    assert int(ip03.group(2)) == counts["到访签到"], "IP-03 的分子与表 3-2 不一致"
 
 
 def test_docx_narrative_numbers_trace_to_docx_tables():

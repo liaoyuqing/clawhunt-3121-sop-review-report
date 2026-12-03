@@ -16,6 +16,7 @@ Markdown 与 Word 两个版本由同一份结构化定义（`scripts/schema.py`�
 | `scripts/build_docx.py` | 一条命令重新生成上述 4 个文件 |
 | `scripts/schema.py` | 唯一数据源：9 章 × 模板/示例的全部正文、表格与字段定义 |
 | `scripts/rules.py` | 结论四选一与判定阈值，模板中的判定表由它渲染 |
+| `scripts/skip_source.py` | 步骤级跳过记录的唯一数据源，表 3-2 与表 4-1 都由它聚合生成 |
 | `scripts/report_check.py` | 结构自检库，同时可作命令行工具 |
 | `tests/` | 三组验收测试（章节一致、数字可核对、结论四选一） |
 
@@ -32,6 +33,7 @@ Markdown 与 Word 两个版本由同一份结构化定义（`scripts/schema.py`�
 ├── scripts/
 │   ├── schema.py            # 9 章内容与字段定义（唯一数据源）
 │   ├── rules.py             # 结论四选一、判定阈值、判定函数
+│   ├── skip_source.py       # 14 条步骤级跳过记录 → 表 3-2 / 表 4-1
 │   ├── render_markdown.py   # schema -> Markdown
 │   ├── render_docx.py       # schema -> .docx（python-docx）
 │   ├── build_docx.py        # 一条命令生成 4 个交付文件
@@ -67,8 +69,8 @@ wrote template.docx  <字节数> bytes
 wrote example-report.md  <字节数> bytes
 wrote example-report.docx  <字节数> bytes
 
-........................  [100%]
-24 passed
+..........................  [100%]
+26 passed in 0.77s
 ```
 
 ## 报告结构（固定 9 章）
@@ -97,6 +99,17 @@ wrote example-report.docx  <字节数> bytes
 3. 两者都可用时并列：`S6-SOPR-006 instances.completed_rate；导出：sheet=实例明细, 列=是否完成`
 
 不允许写「系统里看」「后台查」这类无法定位的说明。字段名若与上游工单不一致，只改 `scripts/schema.py` 中对应章节的 `fields`，重新生成即可，测试会同步校验。
+
+## 表 3-2 与表 4-1 的同源口径
+
+第 3 章「跳过率 Top 5 步骤」与第 4 章「跳过原因分布」不是两组独立数字，而是同一份**步骤级跳过记录**的两种聚合：
+
+| 表 | 聚合维度 | 每一行代表 | 合计 |
+| --- | --- | --- | --- |
+| 表 3-2 跳过率 Top 5 步骤 | 按步骤 | 某一步骤被跳过的次数 | 等于第 2 章「跳过实例数」 |
+| 表 4-1 跳过原因分布 | 按原因 × 步骤 | 某一原因在某一步骤上发生的次数 | 等于第 2 章「跳过实例数」 |
+
+两表在 `scripts/schema.py` 中都不手写数字，而是从 `scripts/skip_source.py` 的 14 条 `SKIP_RECORDS`（每行一个被跳过的步骤，含实例号、步骤名、原因代码）聚合生成：表 3-2 用 `by_step()`，表 4-1 用 `by_reason_step()`。因此「把表 4-1 同一关联步骤的各行相加 = 表 3-2 该步骤的次数」必然成立；`tests/test_numbers.py::test_cross_table_step_consistency` 会在每次测试时重新解析两份表格逐步骤比对，改数据只需改 `SKIP_RECORDS` 一处。
 
 ## 结论四选一与判定阈值
 
@@ -128,7 +141,7 @@ wrote example-report.docx  <字节数> bytes
 | --- | --- | --- |
 | AC1 两版章节一致且均为 9 章 | `tests/test_parity.py` | 用 python-docx 读取 Heading 1 列表，与 Markdown 的 `## ` 列表逐项比对；长度相等且字符串完全一致；每章正文非空、表格数量一致 |
 | AC2 每个数据字段标注来源 | `tests/test_parity.py` | 遍历模板全部带「来源」列的数据行（61 行），断言非空、以 `S6-SOPR-006/007` 或 `导出：` 开头，且不含含糊措辞 |
-| AC3 示例 9 章全填、数字可核对 | `tests/test_numbers.py` | 完成率/超时率/跳过率由实例数重算；环比 = 本期 − 上期；P50 < P90；正文出现的每个数字都能在表格中找到 |
+| AC3 示例 9 章全填、数字可核对 | `tests/test_numbers.py` | 完成率/超时率/跳过率由实例数重算；环比 = 本期 − 上期；P50 < P90；正文出现的每个数字都能在表格中找到；**表 3-2 与表 4-1 同源，步骤级跳过次数逐一相等、合计相等且等于步骤级跳过记录总数**；第 5、7 章引用的跳过次数与跳过率可由表 3-2 复现 |
 | AC4 结论四选一 | `tests/test_conclusion.py` | 模板只列四个选项；判定表与规则引擎逐行一致；示例结论属于四个选项且与规则引擎判定相同；第五个取值被拒绝 |
 
 ## 已知限制
