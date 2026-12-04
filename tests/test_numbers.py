@@ -184,3 +184,31 @@ def test_docx_narrative_numbers_trace_to_docx_tables():
         used.update(rc.numbers(line))
     missing = sorted(used - allowed)
     assert not missing, ".docx 正文出现表外数字：%s" % missing
+
+def test_three_period_total_adds_up():
+    """近 3 期实例总数必须能由本期、上期、上上期三行逐项相加核对。"""
+    data = rc.period_total_sources(ROOT / "example-report.md")
+    assert data["current"] == 128
+    assert data["previous"] == 116
+    assert data["previous_previous"] == 97
+    assert data["current"] + data["previous"] + data["previous_previous"] == data["table_total"] == 341
+    assert data["judge_total"] == 341
+    assert data["judge_previous_previous"] == 97
+
+
+def test_every_mention_of_period_total_lists_three_components():
+    """正文里每处 341 都必须同时写出 128、116、97，避免出现无法核对的合计值。"""
+    for line in _narrative().splitlines():
+        if "341" in line:
+            for part in ("128", "116", "97"):
+                assert part in line, "出现 341 的段落未列出分量 %s：%s" % (part, line)
+
+
+def test_docx_contains_three_period_rows():
+    """新增的表格行必须真的存在于 example-report.docx。"""
+    flat = [" | ".join(row) for table in rc.docx_all_tables(ROOT / "example-report.docx") for row in table]
+    assert any("上上期实例总数" in row and "97" in row for row in flat), ".docx 缺少上上期实例总数行"
+    assert any("近 3 期实例总数" in row and "341" in row for row in flat), ".docx 缺少近 3 期实例总数行"
+    assert any("上上期实例总数" in row and "97" in row and "1a" in row for row in flat), ".docx 表 9-1 缺少上上期实例总数行"
+    assert any("341 = 128 + 116 + 97" in row for row in flat), ".docx 表 9-1 缺少相加式子"
+

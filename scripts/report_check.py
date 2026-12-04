@@ -175,6 +175,88 @@ def metric_map(path):
     raise AssertionError("未找到表 2-1 指标对比表")
 
 
+PERIOD_TOTAL_LABEL = "近 3 期实例总数"
+
+
+def _find_table(tables, predicate):
+    for header, rows in tables:
+        if predicate(header):
+            return header, rows
+    return None, None
+
+
+def period_total_sources(path):
+    """读出近 3 期实例总数的三个分量与合计，口径来源：表 2-1 与表 9-1。"""
+    metrics = {}
+    judge_rows = None
+    for _title, body in md_sections(path):
+        tables = md_tables(body)
+        header, rows = _find_table(tables, lambda h: h[:2] == ["指标", "本期"])
+        if rows:
+            for row in rows:
+                metrics[row[0]] = row[1:]
+        header, rows = _find_table(tables, lambda h: h[:1] == ["判断顺序"] and "是否触发" in h)
+        if rows:
+            judge_rows = rows
+    if not metrics or judge_rows is None:
+        raise AssertionError("未找到表 2-1 指标表或表 9-1 判断表")
+
+    def _int(text):
+        return int(re.findall(r"\d+", text)[0])
+
+    previous_previous = None
+    for name, cells in metrics.items():
+        if name.startswith("上上期实例总数"):
+            previous_previous = _int(cells[0])
+    total_in_metrics = None
+    for name, cells in metrics.items():
+        if name.startswith(PERIOD_TOTAL_LABEL):
+            total_in_metrics = _int(cells[0])
+    if previous_previous is None or total_in_metrics is None:
+        raise AssertionError("表 2-1 缺少「上上期实例总数」或「近 3 期实例总数」行")
+
+    judge_total = None
+    judge_previous_previous = None
+    for row in judge_rows:
+        if len(row) > 2 and row[1] == PERIOD_TOTAL_LABEL:
+            judge_total = _int(row[2])
+        if len(row) > 2 and row[1] == "上上期实例总数":
+            judge_previous_previous = _int(row[2])
+    if judge_total is None or judge_previous_previous is None:
+        raise AssertionError("表 9-1 缺少近 3 期实例总数或上上期实例总数行")
+
+    return {
+        "current": _int(metrics["实例总数"][0]),
+        "previous": _int(metrics["实例总数"][1]),
+        "previous_previous": previous_previous,
+        "table_total": total_in_metrics,
+        "judge_total": judge_total,
+        "judge_previous_previous": judge_previous_previous,
+    }
+
+
+def period_total_problems(path):
+    data = period_total_sources(path)
+    sum_of_periods = data["current"] + data["previous"] + data["previous_previous"]
+    problems = []
+    if sum_of_periods != data["table_total"]:
+        problems.append(
+            "表 2-1 近 3 期实例总数 %d 与三项相加 %d 不一致"
+            % (data["table_total"], sum_of_periods)
+        )
+    if data["judge_total"] != data["table_total"]:
+        problems.append(
+            "表 9-1 的近 3 期实例总数 %d 与表 2-1 的 %d 不一致"
+            % (data["judge_total"], data["table_total"])
+        )
+    if data["judge_previous_previous"] != data["previous_previous"]:
+        problems.append(
+            "表 9-1 的上上期实例总数 %d 与表 2-1 的 %d 不一致"
+            % (data["judge_previous_previous"], data["previous_previous"])
+        )
+    return problems, data
+
+
 def conclusion_line(text):
     """从一行文本里取出结论值；支持 **结论**：X 与 结论：X 两种写法。"""
     match = re.match(r"^\*{0,2}结论\*{0,2}\s*[：:]\s*(.+)$", text.strip())
@@ -202,6 +284,18 @@ def main():
     print("[template] 带来源列的数据行 %d 条，来源不合规 %d 条" % (len(rows), len(bad)))
     if bad:
         problems.append("template: 存在未标注来源的字段行")
+    total_problems, total_data = period_total_problems(root / "example-report.md")
+    print(
+        "[example-report] 近 3 期实例总数 %d = 本期 %d + 上期 %d + 上上期 %d，表 2-1 与表 9-1 口径一致 %s"
+        % (
+            total_data["table_total"],
+            total_data["current"],
+            total_data["previous"],
+            total_data["previous_previous"],
+            "是" if not total_problems else "否",
+        )
+    )
+    problems.extend(total_problems)
     if problems:
         for item in problems:
             print("FAIL " + item)
